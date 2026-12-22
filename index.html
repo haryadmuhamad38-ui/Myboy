@@ -1,1 +1,123 @@
 
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>My Agent</title>
+<style>
+:root{--bg:#eef1f4;--fg:#14202b;--card:#fff;--me:#0f766e;--line:#d3dae0}
+@media(prefers-color-scheme:dark){:root{--bg:#10171d;--fg:#e6ecf1;--card:#1b252e;--me:#14917f;--line:#2a3640}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:16px/1.45 -apple-system,system-ui,sans-serif;padding-top:env(safe-area-inset-top)}
+header{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
+h1{font-size:18px;margin:0;flex:1}
+#status{font-size:13px;opacity:.7}
+#start{padding:6px 14px}
+#log{flex:1;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:88%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;background:var(--card);border:1px solid var(--line);align-self:flex-start}
+.me{background:var(--me);color:#fff;border-color:var(--me);align-self:flex-end}
+.sys{font-size:14px;opacity:.8;background:none;border:none;padding:2px 0;max-width:100%}
+form{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+textarea{flex:1;resize:none;font:inherit;padding:9px 11px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);max-height:120px}
+button{font:inherit;border:0;border-radius:12px;padding:0 16px;background:var(--me);color:#fff}
+button:disabled{opacity:.5}
+</style></head><body>
+<header><h1>My Agent</h1><span id="status">Not started</span><button id="start">Start</button></header>
+<div id="log"></div>
+<form id="f"><textarea id="t" rows="1" placeholder="Message, or /help"></textarea><button id="go">Send</button></form>
+<script type="module">
+import * as webllm from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
+const MODEL="Llama-3.2-1B-Instruct-q4f16_1-MLC";
+const $=s=>document.querySelector(s),log=$("#log"),st=$("#status"),t=$("#t");
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
+const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
+let engine,speak=false;const hist={};
+
+function say(who,text,cls=""){
+  const d=document.createElement("div");d.className="m "+cls;
+  d.textContent=who?who+": "+text:text;log.append(d);d.scrollIntoView();
+  if(speak&&cls==="")speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+}
+const ask=a=>confirm("The agent wants to: "+a+"\n\nAllow?");
+async function llm(system,msgs,max=400){
+  const r=await engine.chat.completions.create({messages:[{role:"system",content:system},...msgs],max_tokens:max});
+  return r.choices[0].message.content.trim();
+}
+function learn(text){
+  const n=load("notes",[]);
+  for(let i=0;i<text.length;i+=600)n.push({id:crypto.randomUUID(),text:text.slice(i,i+600)});
+  save("notes",n);
+}
+function recall(q){
+  const w=q.toLowerCase().split(/\W+/).filter(x=>x.length>2);
+  return load("notes",[]).map(n=>[w.filter(x=>n.text.toLowerCase().includes(x)).length,n.text])
+    .sort((a,b)=>b[0]-a[0]).slice(0,3).filter(x=>x[0]>0).map(x=>x[1]).join("\n");
+}
+async function wiki(topic){
+  const api="https://en.wikipedia.org/w/api.php?format=json&origin=*&action=query&";
+  const s=await(await fetch(api+"list=search&srlimit=1&srsearch="+encodeURIComponent(topic))).json();
+  const title=s.query.search[0]?.title;if(!title)return null;
+  const p=await(await fetch(api+"prop=extracts&explaintext=1&exintro=1&titles="+encodeURIComponent(title))).json();
+  return{title,text:Object.values(p.query.pages)[0].extract};
+}
+
+const HELP="Commands:\n/learn <text>  teach me a lecture\n/web <topic>  I look it up on Wikipedia (asks you first)\n/paste  I read your clipboard (asks you first)\n/new <need>  I design a new agent (asks you first)\n/talk <name> <message>  talk to an agent I made\n/list  your agents\n/speak  voice on or off\n\nAnything else: just chat. Tip: use the keyboard's mic key to dictate.";
+
+async function run(line){
+  say("You",line,"me");
+  const [cmd,...r]=line.split(/\s+/),arg=r.join(" "),agents=load("agents",{});
+  try{
+    if(cmd==="/help")return say("",HELP,"sys");
+    if(cmd==="/speak"){speak=!speak;if(speak)speechSynthesis.speak(new SpeechSynthesisUtterance("Voice on"));return say("","Voice "+(speak?"on":"off"),"sys")}
+    if(cmd==="/list")return say("",Object.keys(agents).join(", ")||"No agents yet. Try /new","sys");
+    if(cmd==="/learn"){if(!arg)return say("","Add the text after /learn","sys");learn(arg);return say("","Learned and saved on this phone.","sys")}
+    if(cmd==="/paste"){
+      if(!ask("read your clipboard"))return say("","Denied.","sys");
+      const x=await navigator.clipboard.readText();learn(x);
+      return say("","Learned "+x.length+" characters from the clipboard.","sys");
+    }
+    if(cmd==="/web"){
+      if(!arg)return say("","Add a topic after /web","sys");
+      if(!ask('search Wikipedia for "'+arg+'"'))return say("","Denied.","sys");
+      const w=await wiki(arg);if(!w)return say("","Nothing found.","sys");
+      learn(w.title+". "+w.text);return say("","Learned: "+w.title,"sys");
+    }
+    if(cmd==="/new"){
+      if(!arg)return say("","Describe the agent after /new","sys");
+      const raw=await llm('You design AI agents. Reply ONLY with JSON: {"name":"OneWord","role":"...","instructions":"..."}',[{role:"user",content:"Design an agent for: "+arg}],300);
+      let s;try{s=JSON.parse(raw.slice(raw.indexOf("{"),raw.lastIndexOf("}")+1))}catch{return say("","The design came out broken. Try /new again.","sys")}
+      const name=String(s.name||"Agent").replace(/\W/g,"")||"Agent";
+      if(!ask("create an agent named "+name+"\nRole: "+s.role+"\nRules: "+s.instructions))return say("","Cancelled.","sys");
+      agents[name]={role:String(s.role||""),instructions:String(s.instructions||"")};save("agents",agents);
+      return say("","Created "+name+". Talk to it: /talk "+name+" hello","sys");
+    }
+    if(cmd==="/talk"){
+      const key=Object.keys(agents).find(k=>k.toLowerCase()===(r[0]||"").toLowerCase());
+      if(!key||r.length<2)return say("","Use: /talk <name> <message>. See /list.","sys");
+      const m=r.slice(1).join(" "),h=hist[key]=hist[key]||[];h.push({role:"user",content:m});
+      const ctx=recall(m);
+      const reply=await llm("You are "+key+". "+agents[key].role+" "+agents[key].instructions+(ctx?"\nYour notes:\n"+ctx:""),h.slice(-8));
+      h.push({role:"assistant",content:reply});return say(key,reply);
+    }
+    const h=hist.main=hist.main||[];h.push({role:"user",content:line});const ctx=recall(line);
+    const reply=await llm("You are a private assistant that learns from its owner. Answer briefly."+(ctx?"\nWhat you have learned:\n"+ctx:""),h.slice(-8));
+    h.push({role:"assistant",content:reply});say("Agent",reply);
+  }catch(e){say("","Error: "+e.message,"sys")}
+}
+
+$("#start").onclick=async()=>{
+  if(!navigator.gpu)return say("","This browser has no WebGPU. You need iOS 26 or newer, in Safari.","sys");
+  $("#start").disabled=true;
+  try{
+    engine=await webllm.CreateMLCEngine(MODEL,{initProgressCallback:p=>st.textContent=Math.round(p.progress*100)+"% loading"});
+    st.textContent="Ready";say("","Ready. Send /help to see what I can do.","sys");
+  }catch(e){say("","Could not load the model: "+e.message,"sys");$("#start").disabled=false}
+};
+$("#f").onsubmit=async e=>{
+  e.preventDefault();const v=t.value.trim();if(!v)return;
+  if(!engine)return say("","Tap Start first.","sys");
+  t.value="";$("#go").disabled=true;await run(v);$("#go").disabled=false;
+};
+say("","Tap Start. The first start downloads the model (about 1 GB, use Wi-Fi) and keeps it on your phone.","sys");
+</script></body></html>

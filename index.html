@@ -13,53 +13,54 @@ body{display:flex;flex-direction:column;background:var(--bg);color:var(--fg);fon
 header{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
 h1{font-size:18px;margin:0;flex:1}
 #status{font-size:13px;opacity:.7}
-#start{padding:6px 14px}
+#bar{display:flex;gap:6px;padding:8px 12px;overflow-x:auto;border-bottom:1px solid var(--line)}
+#bar button,#bar label{white-space:nowrap;padding:8px 12px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:12px;font-size:15px}
 #log{flex:1;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:8px}
 .m{max-width:88%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;background:var(--card);border:1px solid var(--line);align-self:flex-start}
 .me{background:var(--me);color:#fff;border-color:var(--me);align-self:flex-end}
 .sys{font-size:14px;opacity:.8;background:none;border:none;padding:2px 0;max-width:100%}
 form{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
-textarea{flex:1;resize:none;font:inherit;padding:9px 11px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);max-height:120px}
+textarea,select{font:inherit;padding:9px 11px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+textarea{flex:1;resize:none;max-height:120px}
+select{max-width:110px}
 button{font:inherit;border:0;border-radius:12px;padding:0 16px;background:var(--me);color:#fff}
 button:disabled{opacity:.5}
+input[type=file]{display:none}
 </style></head><body>
-<header><h1>My Agent</h1><span id="status">Not started</span><button id="start">Start</button></header>
+<header><h1>My Agent</h1><span id="status">Not started</span><button id="start" style="padding:6px 14px">Start</button></header>
+<div id="bar">
+<button id="bTeach">Teach</button>
+<label>PDF<input id="fPdf" type="file" accept="application/pdf"></label>
+<label>Photo<input id="fImg" type="file" accept="image/*"></label>
+<button id="bNew">New agent</button>
+<button id="bVoice">Voice off</button>
+<button id="bClear">Clear chat</button>
+</div>
 <div id="log"></div>
-<form id="f"><textarea id="t" rows="1" placeholder="Message, or /help"></textarea><button id="go">Send</button></form>
+<form id="f"><select id="who"><option value="">Main</option></select><textarea id="t" rows="1" placeholder="Ask me anything"></textarea><button id="go">Send</button></form>
 <script type="module">
 import * as webllm from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm";
 const MODEL="Llama-3.2-1B-Instruct-q4f16_1-MLC";
-const $=s=>document.querySelector(s),log=$("#log"),st=$("#status"),t=$("#t");
+const $=s=>document.querySelector(s),log=$("#log"),st=$("#status"),t=$("#t"),who=$("#who");
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
 const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch{}
-let engine,speak=false;
-const hist=load("hist",{});
-const chat=load("chat",[]);
+let engine,speak=false,busy=false;
+const hist=load("hist",{}),chat=load("chat",[]);
 
-function show(who,text,cls){
-  const d=document.createElement("div");d.className="m "+cls;
-  d.textContent=who?who+": "+text:text;log.append(d);d.scrollIntoView();
-}
-function say(who,text,cls=""){
-  show(who,text,cls);
-  chat.push({who,text,cls});save("chat",chat.slice(-300));
-  if(speak&&cls==="")speechSynthesis.speak(new SpeechSynthesisUtterance(text));
-}
-const ask=a=>confirm("The agent wants to: "+a+"\n\nAllow?");
+function show(w,text,cls){const d=document.createElement("div");d.className="m "+cls;d.textContent=w?w+": "+text:text;log.append(d);d.scrollIntoView()}
+function say(w,text,cls=""){show(w,text,cls);chat.push({w,text,cls});save("chat",chat.slice(-300));if(speak&&cls==="")speechSynthesis.speak(new SpeechSynthesisUtterance(text))}
+function fillAgents(){const a=Object.keys(load("agents",{}));who.innerHTML='<option value="">Main</option>'+a.map(n=>`<option>${n}</option>`).join("")}
+fillAgents();
+
 async function llm(system,msgs,max=400){
   const r=await engine.chat.completions.create({messages:[{role:"system",content:system},...msgs],max_tokens:max});
   return r.choices[0].message.content.trim();
 }
-function learn(text){
-  const n=load("notes",[]);
-  for(let i=0;i<text.length;i+=600)n.push({id:crypto.randomUUID(),text:text.slice(i,i+600)});
-  save("notes",n);
-}
+function learn(text){const n=load("notes",[]);for(let i=0;i<text.length;i+=600)n.push({id:crypto.randomUUID(),text:text.slice(i,i+600)});save("notes",n)}
 function recall(q){
   const w=q.toLowerCase().split(/\W+/).filter(x=>x.length>2);
-  return load("notes",[]).map(n=>[w.filter(x=>n.text.toLowerCase().includes(x)).length,n.text])
-    .sort((a,b)=>b[0]-a[0]).slice(0,3).filter(x=>x[0]>0).map(x=>x[1]).join("\n");
+  return load("notes",[]).map(n=>[w.filter(x=>n.text.toLowerCase().includes(x)).length,n.text]).sort((a,b)=>b[0]-a[0]).slice(0,3).filter(x=>x[0]>0).map(x=>x[1]).join("\n");
 }
 async function wiki(topic){
   const api="https://en.wikipedia.org/w/api.php?format=json&origin=*&action=query&";
@@ -69,64 +70,80 @@ async function wiki(topic){
   return{title,text:Object.values(p.query.pages)[0].extract};
 }
 const RULE="You know nothing about the user or anyone else except what is written in your notes. Never guess or invent facts about the user, their clients or their life. If the notes do not contain the answer, say: I don't know that yet, please teach me.";
-const HELP="Commands:\n/learn <text>  teach me something\n/web <topic>  I read Wikipedia (asks you first)\n/paste  I read your clipboard (asks you first)\n/new <need>  I design a new agent (asks you first)\n/talk <name> <message>  talk to an agent I made\n/list  your agents\n/speak  voice on or off\n/clear  erase the chat only (notes and agents stay)\n\nEverything is saved on this phone, so it is still here after you reload.";
 
-async function run(line){
-  say("You",line,"me");
-  const [cmd,...r]=line.split(/\s+/),arg=r.join(" "),agents=load("agents",{});
-  try{
-    if(cmd==="/help")return say("",HELP,"sys");
-    if(cmd==="/clear"){chat.length=0;save("chat",[]);save("hist",{});for(const k in hist)delete hist[k];log.innerHTML="";return say("","Chat erased. Notes and agents are kept.","sys")}
-    if(cmd==="/speak"){speak=!speak;if(speak)speechSynthesis.speak(new SpeechSynthesisUtterance("Voice on"));return say("","Voice "+(speak?"on":"off"),"sys")}
-    if(cmd==="/list")return say("",Object.keys(agents).join(", ")||"No agents yet. Try /new","sys");
-    if(cmd==="/learn"){if(!arg)return say("","Add the text after /learn","sys");learn(arg);return say("","Learned and saved on this phone.","sys")}
-    if(cmd==="/paste"){
-      if(!ask("read your clipboard"))return say("","Denied.","sys");
-      const x=await navigator.clipboard.readText();learn(x);
-      return say("","Learned "+x.length+" characters from the clipboard.","sys");
-    }
-    if(cmd==="/web"){
-      if(!arg)return say("","Add a topic after /web","sys");
-      if(!ask('search Wikipedia for "'+arg+'"'))return say("","Denied.","sys");
-      const w=await wiki(arg);if(!w)return say("","Nothing found.","sys");
-      learn(w.title+". "+w.text);return say("","Learned: "+w.title,"sys");
-    }
-    if(cmd==="/new"){
-      if(!arg)return say("","Describe the agent after /new","sys");
-      const raw=await llm('You design AI agents. Reply ONLY with JSON: {"name":"OneWord","role":"...","instructions":"..."}',[{role:"user",content:"Design an agent for: "+arg}],300);
-      let s;try{s=JSON.parse(raw.slice(raw.indexOf("{"),raw.lastIndexOf("}")+1))}catch{return say("","The design came out broken. Try /new again.","sys")}
-      const name=String(s.name||"Agent").replace(/\W/g,"")||"Agent";
-      if(!ask("create an agent named "+name+"\nRole: "+s.role+"\nRules: "+s.instructions))return say("","Cancelled.","sys");
-      agents[name]={role:String(s.role||""),instructions:String(s.instructions||"")};save("agents",agents);
-      return say("","Created "+name+". Talk to it: /talk "+name+" hello","sys");
-    }
-    if(cmd==="/talk"){
-      const key=Object.keys(agents).find(k=>k.toLowerCase()===(r[0]||"").toLowerCase());
-      if(!key||r.length<2)return say("","Use: /talk <name> <message>. See /list.","sys");
-      const m=r.slice(1).join(" "),h=hist[key]=hist[key]||[];h.push({role:"user",content:m});
-      const ctx=recall(m);
-      const reply=await llm("You are "+key+". "+agents[key].role+" "+agents[key].instructions+"\n"+RULE+(ctx?"\nYour notes:\n"+ctx:"\nYour notes: none yet."),h.slice(-8));
-      h.push({role:"assistant",content:reply});save("hist",hist);return say(key,reply);
-    }
-    const h=hist.main=hist.main||[];h.push({role:"user",content:line});const ctx=recall(line);
-    const reply=await llm("You are a private assistant that only knows what its owner taught it. Answer briefly.\n"+RULE+(ctx?"\nYour notes:\n"+ctx:"\nYour notes: none yet."),h.slice(-8));
-    h.push({role:"assistant",content:reply});save("hist",hist);say("Agent",reply);
-  }catch(e){say("","Error: "+e.message,"sys")}
+async function answer(q){
+  const key=who.value,agents=load("agents",{}),h=hist[key||"main"]=hist[key||"main"]||[];
+  let ctx=recall(q);
+  if(!ctx){
+    try{const w=await wiki(q.replace(/^(what|who|where|when|why|how)\s+(is|are|was|were|does|do)\s+/i,"").replace(/[?]/g,""));
+      if(w){learn(w.title+". "+w.text);ctx=w.text;say("","I looked this up on Wikipedia and saved it: "+w.title,"sys")}}catch{}
+  }
+  h.push({role:"user",content:q});
+  const base=key?"You are "+key+". "+agents[key].role+" "+agents[key].instructions:"You are a private assistant that only knows what its owner taught it. Answer briefly.";
+  const reply=await llm(base+"\n"+RULE+(ctx?"\nYour notes:\n"+ctx:"\nYour notes: none yet."),h.slice(-8));
+  h.push({role:"assistant",content:reply});save("hist",hist);say(key||"Agent",reply);
 }
+
+async function newAgent(need){
+  const raw=await llm('You design AI agents. Reply ONLY with JSON: {"name":"OneWord","role":"...","instructions":"..."}',[{role:"user",content:"Design an agent for: "+need}],300);
+  let s;try{s=JSON.parse(raw.slice(raw.indexOf("{"),raw.lastIndexOf("}")+1))}catch{return say("","The design came out broken. Tap New agent and try again.","sys")}
+  const name=String(s.name||"Agent").replace(/\W/g,"")||"Agent";
+  if(!confirm("The agent wants to create an agent named "+name+"\nRole: "+s.role+"\nRules: "+s.instructions+"\n\nAllow?"))return say("","Cancelled.","sys");
+  const agents=load("agents",{});agents[name]={role:String(s.role||""),instructions:String(s.instructions||"")};save("agents",agents);fillAgents();who.value=name;
+  say("","Created "+name+". It is selected in the box next to Send, so just type to it.","sys");
+}
+
+const PDFJS="https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/";
+async function ocr(src){const T=await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/+esm");const r=await(T.default||T).recognize(src,"eng");return r.data.text}
+async function readPdf(file){
+  const pdfjs=await import(PDFJS+"+esm");
+  const code=await(await fetch(PDFJS+"build/pdf.worker.min.mjs")).text();
+  pdfjs.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([code],{type:"text/javascript"}));
+  const pdf=await pdfjs.getDocument({data:await file.arrayBuffer()}).promise;let all="";
+  for(let i=1;i<=pdf.numPages;i++){
+    st.textContent="Page "+i+"/"+pdf.numPages;
+    const page=await pdf.getPage(i);
+    let txt=(await page.getTextContent()).items.map(x=>x.str).join(" ").trim();
+    if(txt.length<30){const c=document.createElement("canvas"),v=page.getViewport({scale:2});c.width=v.width;c.height=v.height;await page.render({canvasContext:c.getContext("2d"),viewport:v}).promise;txt=await ocr(c)}
+    all+=txt+"\n";
+  }
+  return all;
+}
+
+$("#fPdf").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(!confirm("The agent wants to read the PDF "+f.name+" and learn it.\n\nAllow?"))return;
+  try{const x=await readPdf(f);learn(x);st.textContent="Ready";say("","Learned "+x.length+" characters from "+f.name+".","sys")}catch(err){st.textContent="Ready";say("","Could not read the PDF: "+err.message,"sys")}
+  e.target.value="";
+};
+$("#fImg").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(!confirm("The agent wants to read the writing in this picture and learn it.\n\nAllow?"))return;
+  try{st.textContent="Reading picture";const x=await ocr(f);learn(x);st.textContent="Ready";say("",x.trim()?"Learned the writing in the picture ("+x.length+" characters).":"I found no writing in that picture.","sys")}catch(err){st.textContent="Ready";say("","Could not read the picture: "+err.message,"sys")}
+  e.target.value="";
+};
+$("#bTeach").onclick=()=>{const x=prompt("Paste or type what he should learn:");if(x&&x.trim()){learn(x);say("","Learned and saved on this phone.","sys")}};
+$("#bNew").onclick=async()=>{
+  if(!engine)return say("","Tap Start first.","sys");
+  const x=prompt("What should the new agent do?");if(!x)return;
+  say("You","New agent: "+x,"me");try{await newAgent(x)}catch(err){say("","Error: "+err.message,"sys")}
+};
+$("#bVoice").onclick=e=>{speak=!speak;e.target.textContent="Voice "+(speak?"on":"off");if(speak)speechSynthesis.speak(new SpeechSynthesisUtterance("Voice on"))};
+$("#bClear").onclick=()=>{chat.length=0;save("chat",[]);save("hist",{});for(const k in hist)delete hist[k];log.innerHTML="";say("","Chat erased. Notes and agents are kept.","sys")};
 
 $("#start").onclick=async()=>{
   if(!navigator.gpu)return say("","This browser has no WebGPU. You need iOS 26 or newer, in Safari.","sys");
   $("#start").disabled=true;
-  try{
-    engine=await webllm.CreateMLCEngine(MODEL,{initProgressCallback:p=>st.textContent=Math.round(p.progress*100)+"% loading"});
-    st.textContent="Ready";say("","Ready. Send /help to see what I can do.","sys");
-  }catch(e){say("","Could not load the model: "+e.message,"sys");$("#start").disabled=false}
+  try{engine=await webllm.CreateMLCEngine(MODEL,{initProgressCallback:p=>st.textContent=Math.round(p.progress*100)+"% loading"});st.textContent="Ready";say("","Ready. Teach me, upload a PDF or photo, or just ask.","sys")}
+  catch(e){say("","Could not load the model: "+e.message,"sys");$("#start").disabled=false}
 };
 $("#f").onsubmit=async e=>{
-  e.preventDefault();const v=t.value.trim();if(!v)return;
+  e.preventDefault();const v=t.value.trim();if(!v||busy)return;
   if(!engine)return say("","Tap Start first.","sys");
-  t.value="";$("#go").disabled=true;await run(v);$("#go").disabled=false;
+  t.value="";busy=true;$("#go").disabled=true;say("You",v,"me");
+  try{await answer(v)}catch(err){say("","Error: "+err.message,"sys")}
+  busy=false;$("#go").disabled=false;
 };
-if(chat.length){chat.forEach(c=>show(c.who,c.text,c.cls));show("","Earlier conversation restored. Tap Start to continue.","sys")}
+if(chat.length){chat.forEach(c=>show(c.w,c.text,c.cls));show("","Earlier conversation restored. Tap Start to continue.","sys")}
 else show("","Tap Start. The first start downloads the model (about 1 GB, use Wi-Fi) and keeps it on your phone.","sys");
 </script></body></html>

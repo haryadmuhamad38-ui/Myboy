@@ -32,11 +32,18 @@ const MODEL="Llama-3.2-1B-Instruct-q4f16_1-MLC";
 const $=s=>document.querySelector(s),log=$("#log"),st=$("#status"),t=$("#t");
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
 const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
-let engine,speak=false;const hist={};
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch{}
+let engine,speak=false;
+const hist=load("hist",{});
+const chat=load("chat",[]);
 
-function say(who,text,cls=""){
+function show(who,text,cls){
   const d=document.createElement("div");d.className="m "+cls;
   d.textContent=who?who+": "+text:text;log.append(d);d.scrollIntoView();
+}
+function say(who,text,cls=""){
+  show(who,text,cls);
+  chat.push({who,text,cls});save("chat",chat.slice(-300));
   if(speak&&cls==="")speechSynthesis.speak(new SpeechSynthesisUtterance(text));
 }
 const ask=a=>confirm("The agent wants to: "+a+"\n\nAllow?");
@@ -61,14 +68,15 @@ async function wiki(topic){
   const p=await(await fetch(api+"prop=extracts&explaintext=1&exintro=1&titles="+encodeURIComponent(title))).json();
   return{title,text:Object.values(p.query.pages)[0].extract};
 }
-
-const HELP="Commands:\n/learn <text>  teach me a lecture\n/web <topic>  I look it up on Wikipedia (asks you first)\n/paste  I read your clipboard (asks you first)\n/new <need>  I design a new agent (asks you first)\n/talk <name> <message>  talk to an agent I made\n/list  your agents\n/speak  voice on or off\n\nAnything else: just chat. Tip: use the keyboard's mic key to dictate.";
+const RULE="You know nothing about the user or anyone else except what is written in your notes. Never guess or invent facts about the user, their clients or their life. If the notes do not contain the answer, say: I don't know that yet, please teach me.";
+const HELP="Commands:\n/learn <text>  teach me something\n/web <topic>  I read Wikipedia (asks you first)\n/paste  I read your clipboard (asks you first)\n/new <need>  I design a new agent (asks you first)\n/talk <name> <message>  talk to an agent I made\n/list  your agents\n/speak  voice on or off\n/clear  erase the chat only (notes and agents stay)\n\nEverything is saved on this phone, so it is still here after you reload.";
 
 async function run(line){
   say("You",line,"me");
   const [cmd,...r]=line.split(/\s+/),arg=r.join(" "),agents=load("agents",{});
   try{
     if(cmd==="/help")return say("",HELP,"sys");
+    if(cmd==="/clear"){chat.length=0;save("chat",[]);save("hist",{});for(const k in hist)delete hist[k];log.innerHTML="";return say("","Chat erased. Notes and agents are kept.","sys")}
     if(cmd==="/speak"){speak=!speak;if(speak)speechSynthesis.speak(new SpeechSynthesisUtterance("Voice on"));return say("","Voice "+(speak?"on":"off"),"sys")}
     if(cmd==="/list")return say("",Object.keys(agents).join(", ")||"No agents yet. Try /new","sys");
     if(cmd==="/learn"){if(!arg)return say("","Add the text after /learn","sys");learn(arg);return say("","Learned and saved on this phone.","sys")}
@@ -97,12 +105,12 @@ async function run(line){
       if(!key||r.length<2)return say("","Use: /talk <name> <message>. See /list.","sys");
       const m=r.slice(1).join(" "),h=hist[key]=hist[key]||[];h.push({role:"user",content:m});
       const ctx=recall(m);
-      const reply=await llm("You are "+key+". "+agents[key].role+" "+agents[key].instructions+(ctx?"\nYour notes:\n"+ctx:""),h.slice(-8));
-      h.push({role:"assistant",content:reply});return say(key,reply);
+      const reply=await llm("You are "+key+". "+agents[key].role+" "+agents[key].instructions+"\n"+RULE+(ctx?"\nYour notes:\n"+ctx:"\nYour notes: none yet."),h.slice(-8));
+      h.push({role:"assistant",content:reply});save("hist",hist);return say(key,reply);
     }
     const h=hist.main=hist.main||[];h.push({role:"user",content:line});const ctx=recall(line);
-    const reply=await llm("You are a private assistant that learns from its owner. Answer briefly."+(ctx?"\nWhat you have learned:\n"+ctx:""),h.slice(-8));
-    h.push({role:"assistant",content:reply});say("Agent",reply);
+    const reply=await llm("You are a private assistant that only knows what its owner taught it. Answer briefly.\n"+RULE+(ctx?"\nYour notes:\n"+ctx:"\nYour notes: none yet."),h.slice(-8));
+    h.push({role:"assistant",content:reply});save("hist",hist);say("Agent",reply);
   }catch(e){say("","Error: "+e.message,"sys")}
 }
 
@@ -119,5 +127,6 @@ $("#f").onsubmit=async e=>{
   if(!engine)return say("","Tap Start first.","sys");
   t.value="";$("#go").disabled=true;await run(v);$("#go").disabled=false;
 };
-say("","Tap Start. The first start downloads the model (about 1 GB, use Wi-Fi) and keeps it on your phone.","sys");
+if(chat.length){chat.forEach(c=>show(c.who,c.text,c.cls));show("","Earlier conversation restored. Tap Start to continue.","sys")}
+else show("","Tap Start. The first start downloads the model (about 1 GB, use Wi-Fi) and keeps it on your phone.","sys");
 </script></body></html>
